@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mapa WiFi</title>
+<style>
+:root{--bg:#f6f7f9;--fg:#1b1f24;--mut:#667;--card:#fff;--bd:#d9dde3;--ac:#2a7de1}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--fg:#e8eaed;--mut:#9aa3ad;--card:#1e2328;--bd:#333a42;--ac:#5aa2f5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,sans-serif;padding:0 16px 40px}
+h1{font-size:18px;margin:14px 0 8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+label{font-size:13px;color:var(--mut)}
+select,input,button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
+input[type=number]{width:84px}
+button{cursor:pointer}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+button:disabled{opacity:.5}
+canvas{width:100%;display:block;border:1px solid var(--bd);border-radius:8px;touch-action:manipulation;background:var(--card)}
+.legend{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
+.bar{height:10px;flex:1;border-radius:5px;background:linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)}
+#st{font-size:13px;color:var(--mut);min-height:20px}
+.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--bd);border-radius:14px;padding:3px 9px;font-size:13px}
+.chip i{width:10px;height:10px;border-radius:50%;display:inline-block}
+table{border-collapse:collapse;width:100%;font-size:12px}
+td,th{border-bottom:1px solid var(--bd);padding:3px 4px;text-align:right}
+th:first-child,td:first-child{text-align:left}
+details summary{cursor:pointer;color:var(--mut)}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<h1>Mapa de calidad WiFi</h1>
+
+<div class="card">
+  <div class="row">
+    <button id="bSens" class="p">1 · Activar sensores</button>
+    <span id="sens"><small>sin activar</small></span>
+  </div>
+  <div class="row">
+    <label>Red / AP actual</label>
+    <select id="net"></select>
+    <button id="bNewNet">+ nueva</button>
+    <label>dBm</label><input id="rssi" type="number" inputmode="numeric" placeholder="-60">
+    <small id="rssiSrc"></small>
+  </div>
+  <div class="row">
+    <button id="bMeas" class="p">2 · Medir aquí</button>
+    <label><input type="checkbox" id="auto"> auto cada</label>
+    <input id="autoN" type="number" value="5" min="1" style="width:60px"> <label>pasos</label>
+  </div>
+  <div id="st"></div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <label>Ver</label>
+    <select id="metric">
+      <option value="rssi">Señal (dBm)</option>
+      <option value="down">Descarga (Mbps)</option>
+      <option value="up">Subida (Mbps)</option>
+      <option value="rtt">Latencia (ms)</option>
+    </select>
+    <label>Red</label>
+    <select id="viewNet"></select>
+  </div>
+  <canvas id="cv"></canvas>
+  <div class="legend"><span id="lmin"></span><div class="bar"></div><span id="lmax"></span></div>
+  <small>Toca el mapa para fijar dónde estás (corrige la deriva). Al caminar, el punto se mueve solo.</small>
+  <div id="nets" class="row"></div>
+</div>
+
+<details class="card" open>
+  <summary>Plano y calibración</summary>
+  <div class="row">
+    <label>Ancho m</label><input id="cw" type="number" step="0.5" value="12">
+    <label>Alto m</label><input id="ch" type="number" step="0.5" value="9">
+    <label>Paso m</label><input id="cstep" type="number" step="0.05" value="0.7">
+  </div>
+  <div class="row">
+    <button id="bUp">Apunto hacia «arriba» del plano</button>
+    <input type="file" id="plan" accept="image/*">
+    <button id="bNoPlan">Quitar plano</button>
+  </div>
+  <small>Foto/captura del plano opcional (se estira al ancho×alto). Para calibrar: párate mirando hacia lo que en el plano es «arriba» y pulsa el botón.</small>
+</details>
+
+<details class="card">
+  <summary>Datos</summary>
+  <div class="row">
+    <button id="bCsv">Exportar CSV</button>
+    <button id="bJson">Exportar JSON</button>
+    <input type="file" id="imp" accept=".json">
+    <button id="bUndo">Borrar última</button>
+    <button id="bClear">Borrar todo</button>
+  </div>
+  <div style="overflow:auto"><table id="tbl"></table></div>
+</details>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const KEY = 'wifimap-v1';
+const COLORS = ['#2a7de1', '#e8590c', '#2f9e44', '#ae3ec9', '#c92a2a', '#0b7285'];
+const RAMP = ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'];
+const S = { samples: [], nets: [], cur: { x: 1, y: 1 }, cfg: { w: 12, h: 9, step: 0.7, rot: 0 },
+            plan: null, net: null, metric: 'rssi', viewNet: 'all' };
+let heading = null, planImg = null, stepsSince = 0, busy = false;
+
+function load() {
+  try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+  if (!S.nets.length) addNet('Red 1');
+  if (!S.net) S.net = S.nets[0].id;
+  if (S.plan) { planImg = new Image(); planImg.onload = draw; planImg.src = S.plan; }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { st('No pude guardar en el navegador (¿memoria llena?). Exporta tus datos.'); }
+}
+function st(t) { $('st').textContent = t; }
+
+function addNet(name, bssid) {
+  const n = { id: 'n' + Date.now() + Math.random().toString(36).slice(2, 5), name, bssid: bssid || '',
+              color: COLORS[S.nets.length % COLORS.length] };
+  S.nets.push(n); return n;
+}
+const netById = id => S.nets.find(n => n.id === id);
+
+function fillNets() {
+  const opts = S.nets.map(n => `<option value="${n.id}">${n.name}</option>`).join('');
+  $('net').innerHTML = opts; $('net').value = S.net;
+  $('viewNet').innerHTML = opts + '<option value="all">Todas (puntos)</option>';
+  $('viewNet').value = S.viewNet === 'all' || netById(S.viewNet) ? S.viewNet : 'all';
+  $('nets').innerHTML = S.nets.map(n =>
+    `<span class="chip"><i style="background:${n.color}"></i>${n.name} · ${S.samples.filter(s => s.net === n.id).length}</span>`).join('');
+}
+
+// ---------- sensores ----------
+$('bSens').onclick = async () => {
+  try {
+    if (!window.isSecureContext) st('Aviso: la página no es HTTPS, el teléfono bloqueará los sensores. Abre la dirección https:// del servidor.');
+    for (const E of [window.DeviceMotionEvent, window.DeviceOrientationEvent])
+      if (E && typeof E.requestPermission === 'function') {
+        const r = await E.requestPermission();
+        if (r !== 'granted') { $('sens').textContent = 'permiso denegado'; return; }
+      }
+    window.addEventListener('deviceorientationabsolute', onOri, true);
+    window.addEventListener('deviceorientation', onOri, true);
+    window.addEventListener('devicemotion', onMotion, true);
+    $('sens').innerHTML = '<small>sensores activos</small>';
+  } catch (e) { $('sens').textContent = 'error: ' + e.message; }
+};
+let gotAbs = false;
+function onOri(e) {
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;       // iOS (ya compensa inclinación)
+  else if (e.type === 'deviceorientationabsolute' && e.alpha != null) { gotAbs = true; h = (360 - e.alpha) % 360; }
+  else if (!gotAbs && e.absolute && e.alpha != null) h = (360 - e.alpha) % 360;
+  if (h == null) return;
+  if (heading == null) heading = h;
+  else { const d = ((h - heading + 540) % 360) - 180; heading = (heading + d * 0.25 + 360) % 360; }  // suavizado circular
+  draw();
+}
+let lp = 9.8, lastStep = 0, prevA = 0, prevB = 0;
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity; if (!a) return;
+  const m = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
+  lp += (m - lp) * 0.05;                       // línea base (gravedad)
+  const v = m - lp, now = performance.now();
+  // pico: prevB < prevA > v y supera umbral
+  if (prevA > prevB && prevA > v && prevA > 1.2 && now - lastStep > 330) { lastStep = now; step(); }
+  prevB = prevA; prevA = v;
+}
+function step() {
+  if (heading == null) return;
+  const th = (heading - S.cfg.rot) * Math.PI / 180, L = S.cfg.step;
+  S.cur.x = Math.min(S.cfg.w, Math.max(0, S.cur.x + Math.sin(th) * L));
+  S.cur.y = Math.min(S.cfg.h, Math.max(0, S.cur.y - Math.cos(th) * L));
+  draw();
+  if ($('auto').checked && !busy && ++stepsSince >= +$('autoN').value) { stepsSince = 0; measure(); }
+}
+$('bUp').onclick = () => { if (heading == null) return st('Activa los sensores primero.'); S.cfg.rot = heading; save(); st('Calibrado: ahora «arriba» es hacia donde apuntas.'); };
+
+// ---------- mediciones ----------
+async function timed(url, opt) { const t = performance.now(); const r = await fetch(url, opt); const b = await r.arrayBuffer(); return [performance.now() - t, b.byteLength]; }
+async function pingTest() {
+  const xs = [];
+  for (let i = 0; i < 7; i++) { const t = performance.now(); await fetch('/ping?r=' + Math.random(), { cache: 'no-store' }); xs.push(performance.now() - t); }
+  xs.shift(); xs.sort((a, b) => a - b);
+  return { rtt: xs[Math.floor(xs.length / 2)], jitter: xs[xs.length - 1] - xs[0] };
+}
+async function downTest() {
+  let n = 1e6, [ms, b] = await timed(`/down?bytes=${n}&r=${Math.random()}`, { cache: 'no-store' });
+  if (ms < 800) { n = Math.min(40e6, Math.max(4e6, Math.round(n * 2000 / ms))); [ms, b] = await timed(`/down?bytes=${n}&r=${Math.random()}`, { cache: 'no-store' }); }
+  return b * 8 / ms / 1000;
+}
+async function upTest() {
+  let n = 1e6, blob = new Blob([new Uint8Array(n)]);
+  let t = performance.now(); await fetch('/up', { method: 'POST', body: blob, cache: 'no-store' }); let ms = performance.now() - t;
+  if (ms < 800) { n = Math.min(20e6, Math.max(3e6, Math.round(n * 2000 / ms))); blob = new Blob([new Uint8Array(n)]);
+    t = performance.now(); await fetch('/up', { method: 'POST', body: blob, cache: 'no-store' }); ms = performance.now() - t; }
+  return n * 8 / ms / 1000;
+}
+async function readRssi() {
+  try {
+    const d = await (await fetch('/api/latest', { cache: 'no-store' })).json();
+    if (d && d.rssi != null && d.age < 30) return d;
+  } catch (e) {}
+  return null;
+}
+async function measure() {
+  if (busy) return; busy = true; $('bMeas').disabled = true;
+  const pos = { x: S.cur.x, y: S.cur.y };
+  try {
+    st('Leyendo señal…');
+    const r = await readRssi();
+    if (r) {
+      $('rssi').value = r.rssi; $('rssiSrc').textContent = 'auto (' + r.age + ' s)';
+      if (r.bssid) {
+        let n = S.nets.find(n => n.bssid && n.bssid.toLowerCase() === String(r.bssid).toLowerCase());
+        if (!n) { n = addNet((r.ssid || 'AP') + ' …' + String(r.bssid).slice(-5), r.bssid); }
+        S.nets = S.nets.filter(x => x.id === n.id || x.bssid || S.samples.some(s => s.net === x.id));  // quita redes vacías sin BSSID
+        S.net = n.id; fillNets();
+      }
+    } else $('rssiSrc').textContent = 'manual';
+    st('Midiendo latencia…'); const p = await pingTest();
+    st('Midiendo descarga…'); const down = await downTest();
+    st('Midiendo subida…'); const up = await upTest();
+    const rssi = $('rssi').value === '' ? null : +$('rssi').value;
+    S.samples.push({ t: Date.now(), x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), net: S.net, rssi,
+      ssid: r?.ssid || '', bssid: r?.bssid || '', ch: r?.ch || '', tx: r?.tx || '',
+      down: +down.toFixed(1), up: +up.toFixed(1), rtt: +p.rtt.toFixed(1), jitter: +p.jitter.toFixed(1) });
+    S.viewNet = S.net; save(); fillNets(); draw(); table();
+    st(`✔ ${rssi ?? '—'} dBm · ↓${down.toFixed(0)} ↑${up.toFixed(0)} Mbps · ${p.rtt.toFixed(0)} ms`);
+  } catch (e) { st('Error: ' + e.message + ' (¿abriste la app desde el servidor?)'); }
+  busy = false; $('bMeas').disabled = false;
+}
+$('bMeas').onclick = measure;
+$('bNewNet').onclick = () => { const n = prompt('Nombre de la red/AP (ej. «Sala 5GHz»)'); if (n) { S.net = addNet(n).id; fillNets(); save(); } };
+$('net').onchange = () => { S.net = $('net').value; save(); };
+
+// ---------- mapa ----------
+const cv = $('cv'), g = cv.getContext('2d');
+const mets = { rssi: { u: 'dBm', lo: -90, hi: -40 }, down: { u: 'Mbps' }, up: { u: 'Mbps' }, rtt: { u: 'ms', lo: 100, hi: 5 } };
+function range(m, list) {
+  const d = mets[m]; if (d.lo != null) return [d.lo, d.hi];
+  const mx = Math.max(10, ...list.map(s => s[m] ?? 0)); return [0, mx];
+}
+function ramp(t) {
+  t = Math.min(1, Math.max(0, t)); const k = t * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(k)), f = k - i;
+  const a = RAMP[i].match(/\w\w/g).map(h => parseInt(h, 16)), b = RAMP[i + 1].match(/\w\w/g).map(h => parseInt(h, 16));
+  return a.map((v, j) => Math.round(v + (b[j] - v) * f));
+}
+function draw() {
+  const W = cv.clientWidth, Hh = Math.round(W * S.cfg.h / S.cfg.w), dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = Hh * dpr; cv.style.height = Hh + 'px'; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sx = W / S.cfg.w, sy = Hh / S.cfg.h;
+  g.clearRect(0, 0, W, Hh);
+  if (planImg && planImg.complete) { g.globalAlpha = .55; g.drawImage(planImg, 0, 0, W, Hh); g.globalAlpha = 1; }
+  g.strokeStyle = 'rgba(128,128,128,.25)'; g.lineWidth = 1;
+  for (let x = 0; x <= S.cfg.w; x++) { g.beginPath(); g.moveTo(x * sx, 0); g.lineTo(x * sx, Hh); g.stroke(); }
+  for (let y = 0; y <= S.cfg.h; y++) { g.beginPath(); g.moveTo(0, y * sy); g.lineTo(W, y * sy); g.stroke(); }
+
+  const m = S.metric, vn = $('viewNet').value || S.viewNet;
+  const all = S.samples.filter(s => s[m] != null);
+  const [lo, hi] = range(m, all);
+  const norm = v => (v - lo) / (hi - lo);
+  $('lmin').textContent = lo + ' ' + mets[m].u; $('lmax').textContent = hi + ' ' + mets[m].u;
+  const pts = vn === 'all' ? [] : all.filter(s => s.net === vn);
+  if (pts.length) {                                  // interpolación IDW
+    const cw = 56, chh = Math.max(8, Math.round(cw * S.cfg.h / S.cfg.w));
+    const off = document.createElement('canvas'); off.width = cw; off.height = chh;
+    const oc = off.getContext('2d'), im = oc.createImageData(cw, chh);
+    for (let j = 0; j < chh; j++) for (let i = 0; i < cw; i++) {
+      const x = (i + .5) / cw * S.cfg.w, y = (j + .5) / chh * S.cfg.h;
+      let ws = 0, vs = 0, dmin = 1e9;
+      for (const p of pts) { const d2 = (p.x - x) ** 2 + (p.y - y) ** 2, d = Math.sqrt(d2); dmin = Math.min(dmin, d);
+        const w = 1 / (d2 + 0.05); ws += w; vs += w * p[m]; }
+      const c = ramp(norm(vs / ws)), a = Math.max(0, Math.min(1, 1 - (dmin - 1.5) / 3)) * 0.8;
+      const k = 4 * (j * cw + i); im.data[k] = c[0]; im.data[k + 1] = c[1]; im.data[k + 2] = c[2]; im.data[k + 3] = a * 255;
+    }
+    oc.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(off, 0, 0, W, Hh);
+  }
+  for (const s of all) {                              // puntos medidos
+    const net = netById(s.net), sel = vn === 'all' || s.net === vn;
+    g.beginPath(); g.arc(s.x * sx, s.y * sy, sel ? 6 : 3.5, 0, 7);
+    if (vn === 'all') { g.fillStyle = net ? net.color : '#888'; g.fill(); g.strokeStyle = '#fff'; }
+    else if (sel) { const c = ramp(norm(s[m])); g.fillStyle = `rgb(${c})`; g.fill(); g.strokeStyle = net ? net.color : '#fff'; }
+    else { g.strokeStyle = net ? net.color : '#888'; }
+    g.lineWidth = sel ? 2 : 1; g.stroke();
+  }
+  const cx = S.cur.x * sx, cy = S.cur.y * sy;       // posición actual
+  g.save(); g.translate(cx, cy);
+  if (heading != null) { g.rotate((heading - S.cfg.rot) * Math.PI / 180);
+    g.fillStyle = 'rgba(42,125,225,.25)'; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 26, -Math.PI / 2 - .5, -Math.PI / 2 + .5); g.fill(); }
+  g.fillStyle = '#e03131'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 6, 0, 7); g.fill(); g.stroke(); g.restore();
+}
+cv.addEventListener('click', e => {
+  const r = cv.getBoundingClientRect();
+  S.cur.x = (e.clientX - r.left) / r.width * S.cfg.w; S.cur.y = (e.clientY - r.top) / r.height * S.cfg.h; save(); draw();
+});
+$('metric').onchange = () => { S.metric = $('metric').value; save(); draw(); };
+$('viewNet').onchange = () => { S.viewNet = $('viewNet').value; save(); draw(); };
+for (const [id, k] of [['cw', 'w'], ['ch', 'h'], ['cstep', 'step']])
+  $(id).onchange = () => { const v = +$(id).value; if (v > 0) { S.cfg[k] = v; save(); draw(); } };
+$('plan').onchange = e => {
+  const f = e.target.files[0]; if (!f) return; const im = new Image(), u = URL.createObjectURL(f);
+  im.onload = () => { const k = Math.min(1, 1200 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+    c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    S.plan = c.toDataURL('image/jpeg', .7); planImg = new Image(); planImg.onload = draw; planImg.src = S.plan; save(); URL.revokeObjectURL(u); };
+  im.src = u;
+};
+$('bNoPlan').onclick = () => { S.plan = null; planImg = null; save(); draw(); };
+
+// ---------- datos ----------
+function table() {
+  const rows = S.samples.slice(-12).reverse().map(s => `<tr><td>${netById(s.net)?.name ?? '?'}</td><td>${s.rssi ?? '—'}</td><td>${s.down}</td><td>${s.up}</td><td>${s.rtt}</td></tr>`).join('');
+  $('tbl').innerHTML = '<tr><th>Red</th><th>dBm</th><th>↓</th><th>↑</th><th>ms</th></tr>' + rows;
+}
+function dl(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+$('bCsv').onclick = () => {
+  const h = ['fecha', 'red', 'x_m', 'y_m', 'dbm', 'down_mbps', 'up_mbps', 'rtt_ms', 'jitter_ms', 'ssid', 'bssid', 'canal', 'tx_rate'];
+  dl('wifimap.csv', [h.join(',')].concat(S.samples.map(s => [new Date(s.t).toISOString(), JSON.stringify(netById(s.net)?.name ?? ''), s.x, s.y, s.rssi ?? '', s.down, s.up, s.rtt, s.jitter, JSON.stringify(s.ssid), s.bssid, s.ch, s.tx].join(','))).join('\n'), 'text/csv');
+};
+$('bJson').onclick = () => dl('wifimap.json', JSON.stringify(S), 'application/json');
+$('imp').onchange = async e => { try { Object.assign(S, JSON.parse(await e.target.files[0].text())); save(); location.reload(); } catch (x) { st('Archivo inválido'); } };
+$('bUndo').onclick = () => { S.samples.pop(); save(); fillNets(); draw(); table(); };
+$('bClear').onclick = () => { if (confirm('¿Borrar todas las mediciones?')) { S.samples = []; save(); fillNets(); draw(); table(); } };
+
+load();
+for (const [id, k] of [['cw', 'w'], ['ch', 'h'], ['cstep', 'step']]) $(id).value = S.cfg[k];
+$('metric').value = S.metric; fillNets(); table();
+addEventListener('resize', draw); draw();
+</script>
+</body>
+</html>
