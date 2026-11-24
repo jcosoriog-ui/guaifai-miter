@@ -15,7 +15,7 @@ Ningún navegador expone el RSSI (la API de Network Information solo da categor�
 
 ## Uso
 
-1. En un computador **con cable** al router: `python3 wifimap/server.py` (necesita `openssl`).
+1. En un computador **con cable** al router: `python3 server.py` (necesita `openssl`).
 2. En el teléfono (conectado al WiFi a medir) abre la dirección `https://IP:8443/` que imprime. Acepta el aviso del certificado: es autofirmado, y HTTPS es obligatorio para los sensores.
 3. «Activar sensores», calibra «arriba» del plano, toca el mapa donde estás y pulsa «Medir aquí» (o activa «auto cada N pasos»).
 4. Para cada AP: conéctate a esa red/AP y recorre la casa. Cambia de red en el selector (o se crea sola si llega BSSID).
