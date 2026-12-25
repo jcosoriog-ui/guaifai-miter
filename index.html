@@ -8,6 +8,7 @@
 :root{--bg:#f6f7f9;--fg:#1b1f24;--mut:#667;--card:#fff;--bd:#d9dde3;--ac:#2a7de1}
 @media(prefers-color-scheme:dark){:root{--bg:#14171b;--fg:#e8eaed;--mut:#9aa3ad;--card:#1e2328;--bd:#333a42;--ac:#5aa2f5}}
 *{box-sizing:border-box}
+input,select{max-width:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,sans-serif;padding:0 16px 40px}
 h1{font-size:18px;margin:14px 0 8px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;margin:10px 0}
@@ -40,18 +41,24 @@ small{color:var(--mut)}
     <span id="sens"><small>sin activar</small></span>
   </div>
   <div class="row">
+    <button id="bUp" class="p">2 · Miro hacia «arriba» del plano</button>
+    <span id="cal"><small>sin calibrar</small></span>
+  </div>
+  <div class="row">
     <label>Red / AP actual</label>
     <select id="net"></select>
     <button id="bNewNet">+ nueva</button>
-    <label>dBm</label><input id="rssi" type="number" inputmode="numeric" placeholder="-60">
+    <label>dBm</label><input id="rssi" type="text" inputmode="text" placeholder="del Atajo" style="width:96px">
     <small id="rssiSrc"></small>
   </div>
   <div class="row">
-    <button id="bMeas" class="p">2 · Medir aquí</button>
+    <button id="bMeas" class="p">3 · Medir aquí</button>
+    <button id="bSig">Solo señal</button>
     <label><input type="checkbox" id="auto"> auto cada</label>
     <input id="autoN" type="number" value="5" min="1" style="width:60px"> <label>pasos</label>
   </div>
-  <div id="st"></div>
+  <div id="st" role="status"></div>
+  <small>Cada «Medir aquí» gasta hasta ~25 MB. «Solo señal» no gasta datos.</small>
 </div>
 
 <div class="card">
@@ -68,7 +75,7 @@ small{color:var(--mut)}
   </div>
   <canvas id="cv"></canvas>
   <div class="legend"><span id="lmin"></span><div class="bar"></div><span id="lmax"></span></div>
-  <small>Toca el mapa para fijar dónde estás (corrige la deriva). Al caminar, el punto se mueve solo.</small>
+  <small>Toca el mapa para fijar dónde estás (corrige la deriva). Al caminar 3 pasos seguidos o más, el punto se mueve solo.</small>
   <div id="nets" class="row"></div>
 </div>
 
@@ -80,11 +87,10 @@ small{color:var(--mut)}
     <label>Paso m</label><input id="cstep" type="number" step="0.05" value="0.7">
   </div>
   <div class="row">
-    <button id="bUp">Apunto hacia «arriba» del plano</button>
     <input type="file" id="plan" accept="image/*">
     <button id="bNoPlan">Quitar plano</button>
   </div>
-  <small>Foto/captura del plano opcional (se estira al ancho×alto). Para calibrar: párate mirando hacia lo que en el plano es «arriba» y pulsa el botón.</small>
+  <small>Foto/captura del plano opcional (se estira al ancho×alto). Para calibrar: párate mirando hacia lo que en el plano es «arriba», con el teléfono apuntando al frente, y pulsa el botón 2.</small>
 </details>
 
 <details class="card">
@@ -119,124 +125,163 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { st('No pude guardar en el navegador (¿memoria llena?). Exporta tus datos.'); }
 }
 function st(t) { $('st').textContent = t; }
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 
 function addNet(name, bssid) {
   const n = { id: 'n' + Date.now() + Math.random().toString(36).slice(2, 5), name, bssid: bssid || '',
-              color: COLORS[S.nets.length % COLORS.length] };
+              color: COLORS.find(c => !S.nets.some(n => n.color === c)) || COLORS[S.nets.length % COLORS.length] };
   S.nets.push(n); return n;
 }
 const netById = id => S.nets.find(n => n.id === id);
 
 function fillNets() {
-  const opts = S.nets.map(n => `<option value="${n.id}">${n.name}</option>`).join('');
+  const opts = S.nets.map(n => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('');
   $('net').innerHTML = opts; $('net').value = S.net;
   $('viewNet').innerHTML = opts + '<option value="all">Todas (puntos)</option>';
   $('viewNet').value = S.viewNet === 'all' || netById(S.viewNet) ? S.viewNet : 'all';
   $('nets').innerHTML = S.nets.map(n =>
-    `<span class="chip"><i style="background:${n.color}"></i>${n.name} · ${S.samples.filter(s => s.net === n.id).length}</span>`).join('');
+    `<span class="chip"><i style="background:${esc(n.color)}"></i>${esc(n.name)} · ${S.samples.filter(s => s.net === n.id).length}</span>`).join('');
 }
 
 // ---------- sensores ----------
+let sensorsOn = false, calibrated = false;
 $('bSens').onclick = async () => {
+  if (sensorsOn) return;
   try {
-    if (!window.isSecureContext) st('Aviso: la página no es HTTPS, el teléfono bloqueará los sensores. Abre la dirección https:// del servidor.');
-    for (const E of [window.DeviceMotionEvent, window.DeviceOrientationEvent])
-      if (E && typeof E.requestPermission === 'function') {
-        const r = await E.requestPermission();
-        if (r !== 'granted') { $('sens').textContent = 'permiso denegado'; return; }
-      }
-    window.addEventListener('deviceorientationabsolute', onOri, true);
-    window.addEventListener('deviceorientation', onOri, true);
-    window.addEventListener('devicemotion', onMotion, true);
-    $('sens').innerHTML = '<small>sensores activos</small>';
+    if (!window.DeviceMotionEvent || !window.DeviceOrientationEvent) { $('sens').textContent = 'este equipo no tiene sensores'; return; }
+    // iOS exige pedir ambos permisos dentro del mismo toque
+    const rs = await Promise.all([DeviceMotionEvent, DeviceOrientationEvent].map(E =>
+      typeof E.requestPermission === 'function' ? E.requestPermission() : 'granted'));
+    if (rs.some(x => x !== 'granted')) { $('sens').textContent = 'permiso denegado: cierra y reabre Safari para que pregunte otra vez'; return; }
+    addEventListener('deviceorientation', onOri);
+    addEventListener('devicemotion', onMotion);
+    sensorsOn = true; $('sens').innerHTML = '<small>activados, esperando datos…</small>';
+    keepAwake();
   } catch (e) { $('sens').textContent = 'error: ' + e.message; }
 };
-let gotAbs = false;
+async function keepAwake() { try { await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (sensorsOn && !document.hidden) keepAwake(); });
+// Rumbo relativo del giroscopio (alpha). No se usa la brújula: dentro de casa el metal la desvía.
+// Su cero es arbitrario, por eso hay que calibrar cada vez que se activan los sensores.
 function onOri(e) {
-  let h = null;
-  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;       // iOS (ya compensa inclinación)
-  else if (e.type === 'deviceorientationabsolute' && e.alpha != null) { gotAbs = true; h = (360 - e.alpha) % 360; }
-  else if (!gotAbs && e.absolute && e.alpha != null) h = (360 - e.alpha) % 360;
-  if (h == null) return;
-  if (heading == null) heading = h;
-  else { const d = ((h - heading + 540) % 360) - 180; heading = (heading + d * 0.25 + 360) % 360; }  // suavizado circular
+  if (e.alpha == null) return;
+  if (heading == null) $('sens').innerHTML = '<small>sensores activos</small>';
+  heading = (360 - e.alpha) % 360;
   draw();
 }
-let lp = 9.8, lastStep = 0, prevA = 0, prevB = 0;
+let lp = 9.8, sm = 0, prevA = 0, prevB = 0, lastStep = 0, run = [];
 function onMotion(e) {
-  const a = e.accelerationIncludingGravity; if (!a) return;
-  const m = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
-  lp += (m - lp) * 0.05;                       // línea base (gravedad)
-  const v = m - lp, now = performance.now();
-  // pico: prevB < prevA > v y supera umbral
-  if (prevA > prevB && prevA > v && prevA > 1.2 && now - lastStep > 330) { lastStep = now; step(); }
-  prevB = prevA; prevA = v;
+  const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+  const m = Math.hypot(a.x, a.y, a.z);
+  lp += (m - lp) * 0.02;                       // línea base (gravedad)
+  sm += (m - lp - sm) * 0.25;                  // suaviza golpes cortos (p. ej. «Tocar atrás»)
+  const now = performance.now();
+  if (prevA > prevB && prevA >= sm && prevA > 0.6 && now - lastStep > 330) {
+    if (now - lastStep > 1200) run = [];
+    lastStep = now; run.push(heading);
+    // Solo cuenta si hay ritmo de caminata: con el 3.er paso se aplican los dos anteriores
+    if (run.length === 3) run.forEach(step); else if (run.length > 3) step(heading);
+  }
+  prevB = prevA; prevA = sm;
 }
-function step() {
-  if (heading == null) return;
-  const th = (heading - S.cfg.rot) * Math.PI / 180, L = S.cfg.step;
+function step(h) {
+  if (h == null || !calibrated) return;
+  const th = (h - S.cfg.rot) * Math.PI / 180, L = S.cfg.step;
   S.cur.x = Math.min(S.cfg.w, Math.max(0, S.cur.x + Math.sin(th) * L));
   S.cur.y = Math.min(S.cfg.h, Math.max(0, S.cur.y - Math.cos(th) * L));
   draw();
-  if ($('auto').checked && !busy && ++stepsSince >= +$('autoN').value) { stepsSince = 0; measure(); }
+  if ($('auto').checked && !busy && ++stepsSince >= +$('autoN').value) { stepsSince = 0; measure('auto'); }
 }
-$('bUp').onclick = () => { if (heading == null) return st('Activa los sensores primero.'); S.cfg.rot = heading; save(); st('Calibrado: ahora «arriba» es hacia donde apuntas.'); };
+$('bUp').onclick = () => {
+  if (heading == null) return st('Activa los sensores primero (botón 1).');
+  S.cfg.rot = heading; calibrated = true; save(); draw(); $('cal').innerHTML = '<small>calibrado</small>';
+};
 
 // ---------- mediciones ----------
-async function timed(url, opt) { const t = performance.now(); const r = await fetch(url, opt); const b = await r.arrayBuffer(); return [performance.now() - t, b.byteLength]; }
+const CF = 'https://speed.cloudflare.com';
+async function req(path, opt) {
+  const r = await fetch(CF + path, { cache: 'no-store', ...opt });
+  if (!r.ok) throw new Error(r.status === 429 ? 'Cloudflare pide esperar (demasiadas pruebas seguidas)' : 'el servidor respondió ' + r.status);
+  return (await r.arrayBuffer()).byteLength;
+}
+const down1 = async n => { const t = performance.now(), b = await req(`/__down?bytes=${n}`); if (b !== n) throw new Error('descarga incompleta'); return performance.now() - t; };
+const up1 = async n => { const body = new Blob([new Uint8Array(n)]), t = performance.now(); await req('/__up', { method: 'POST', body }); return performance.now() - t; };
 async function pingTest() {
   const xs = [];
-  for (let i = 0; i < 7; i++) { const t = performance.now(); await fetch('/ping?r=' + Math.random(), { cache: 'no-store' }); xs.push(performance.now() - t); }
-  xs.shift(); xs.sort((a, b) => a - b);
-  return { rtt: xs[Math.floor(xs.length / 2)], jitter: xs[xs.length - 1] - xs[0] };
+  for (let i = 0; i < 8; i++) { const t = performance.now(); await req('/__down?bytes=0'); xs.push(performance.now() - t); }
+  xs.shift(); xs.sort((a, b) => a - b);          // la primera incluye abrir la conexión
+  return { rtt: xs[3], jitter: xs[6] - xs[0] };
 }
-async function downTest() {
-  let n = 1e6, [ms, b] = await timed(`/down?bytes=${n}&r=${Math.random()}`, { cache: 'no-store' });
-  if (ms < 800) { n = Math.min(40e6, Math.max(4e6, Math.round(n * 2000 / ms))); [ms, b] = await timed(`/down?bytes=${n}&r=${Math.random()}`, { cache: 'no-store' }); }
-  return b * 8 / ms / 1000;
-}
-async function upTest() {
-  let n = 1e6, blob = new Blob([new Uint8Array(n)]);
-  let t = performance.now(); await fetch('/up', { method: 'POST', body: blob, cache: 'no-store' }); let ms = performance.now() - t;
-  if (ms < 800) { n = Math.min(20e6, Math.max(3e6, Math.round(n * 2000 / ms))); blob = new Blob([new Uint8Array(n)]);
-    t = performance.now(); await fetch('/up', { method: 'POST', body: blob, cache: 'no-store' }); ms = performance.now() - t; }
+// Prueba corta y luego otra de ~1,5 s con tope de datos
+async function speed(fn, first, cap) {
+  let n = first, ms = await fn(n);
+  if (ms < 1500) { n = Math.round(Math.min(cap, Math.max(first, n * 1500 / ms))); ms = await fn(n); }
   return n * 8 / ms / 1000;
 }
-async function readRssi() {
-  try {
-    const d = await (await fetch('/api/latest', { cache: 'no-store' })).json();
-    if (d && d.rssi != null && d.age < 30) return d;
-  } catch (e) {}
-  return null;
+// Texto del Atajo: wifimap;rssi=-61;bssid=aa:bb:cc:dd:ee:ff;ssid=Casa;ch=36;t=12:30:05
+function parseSignal(txt) {
+  if (!/^\s*wifimap\s*;/i.test(txt || '')) return null;
+  const o = {};
+  for (const kv of txt.trim().split(';').slice(1)) { const i = kv.indexOf('='); if (i > 0) o[kv.slice(0, i).trim().toLowerCase()] = kv.slice(i + 1).trim(); }
+  o.rssi = parseDbm(o.rssi); if (o.rssi == null) return null;
+  o.bssid = (o.bssid || '').toLowerCase().split(':').map(x => x.padStart(2, '0')).join(':');
+  if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(o.bssid)) o.bssid = '';
+  return o;
 }
-async function measure() {
-  if (busy) return; busy = true; $('bMeas').disabled = true;
+function parseDbm(v) {                            // acepta «-61», «−61», «-61 dBm»; descarta lo imposible
+  const m = /-?\d+(\.\d+)?/.exec(String(v ?? '').replace(/[−–]/g, '-')); if (!m) return null;
+  const x = +m[0]; return x < 0 && x >= -110 ? x : null;
+}
+let lastClip = '';
+// Debe ser lo primero tras el toque: Safari solo deja leer el portapapeles dentro del gesto
+async function readSignal() {
+  const typed = $('rssi').value.trim();
+  if (typed) {
+    const p = parseSignal(typed) || { rssi: parseDbm(typed) };
+    if (p.rssi == null) throw new Error('el dBm debe ser un número negativo, por ejemplo -61');
+    return { ...p, src: 'escrito' };
+  }
+  let txt = ''; try { txt = await navigator.clipboard.readText(); } catch (e) { return { why: 'no se pudo pegar' }; }
+  const p = parseSignal(txt);
+  if (!p) return { why: 'no hay lectura del Atajo en el portapapeles' };
+  if (txt === lastClip) return { why: 'esa lectura del Atajo ya se usó; ejecútalo de nuevo' };
+  lastClip = txt; return { ...p, src: 'Atajo' };
+}
+function pickNet(r) {
+  if (!r.bssid) return;
+  let n = S.nets.find(n => n.bssid === r.bssid);
+  if (!n) {
+    n = addNet((r.ssid || 'AP') + ' …' + r.bssid.slice(-5), r.bssid);
+    S.nets = S.nets.filter(x => x === n || x.bssid || x.name !== 'Red 1' || S.samples.some(s => s.net === x.id));
+  }
+  S.net = n.id; fillNets();
+}
+async function measure(mode) {
+  if (busy) return; busy = true; $('bMeas').disabled = $('bSig').disabled = true;
   const pos = { x: S.cur.x, y: S.cur.y };
   try {
     st('Leyendo señal…');
-    const r = await readRssi();
-    if (r) {
-      $('rssi').value = r.rssi; $('rssiSrc').textContent = 'auto (' + r.age + ' s)';
-      if (r.bssid) {
-        let n = S.nets.find(n => n.bssid && n.bssid.toLowerCase() === String(r.bssid).toLowerCase());
-        if (!n) { n = addNet((r.ssid || 'AP') + ' …' + String(r.bssid).slice(-5), r.bssid); }
-        S.nets = S.nets.filter(x => x.id === n.id || x.bssid || S.samples.some(s => s.net === x.id));  // quita redes vacías sin BSSID
-        S.net = n.id; fillNets();
-      }
-    } else $('rssiSrc').textContent = 'manual';
-    st('Midiendo latencia…'); const p = await pingTest();
-    st('Midiendo descarga…'); const down = await downTest();
-    st('Midiendo subida…'); const up = await upTest();
-    const rssi = $('rssi').value === '' ? null : +$('rssi').value;
-    S.samples.push({ t: Date.now(), x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), net: S.net, rssi,
-      ssid: r?.ssid || '', bssid: r?.bssid || '', ch: r?.ch || '', tx: r?.tx || '',
-      down: +down.toFixed(1), up: +up.toFixed(1), rtt: +p.rtt.toFixed(1), jitter: +p.jitter.toFixed(1) });
-    S.viewNet = S.net; save(); fillNets(); draw(); table();
-    st(`✔ ${rssi ?? '—'} dBm · ↓${down.toFixed(0)} ↑${up.toFixed(0)} Mbps · ${p.rtt.toFixed(0)} ms`);
-  } catch (e) { st('Error: ' + e.message + ' (¿abriste la app desde el servidor?)'); }
-  busy = false; $('bMeas').disabled = false;
+    const r = mode === 'auto' ? { why: 'el modo automático no puede leer el Atajo' } : await readSignal();
+    if (mode === 'signal' && r.rssi == null) throw new Error(r.why);
+    pickNet(r); const net = S.net;
+    let p = {}, down = null, up = null;
+    if (mode !== 'signal') {
+      st('Midiendo latencia… quédate quieto'); p = await pingTest();
+      st('Midiendo descarga… quédate quieto'); down = await speed(down1, 1e6, 15e6);
+      st('Midiendo subida… quédate quieto'); up = await speed(up1, 5e5, 7e6);
+    }
+    const f1 = v => v == null ? null : +v.toFixed(1);
+    S.samples.push({ t: Date.now(), x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), net, rssi: r.rssi ?? null,
+      ssid: r.ssid || '', bssid: r.bssid || '', ch: r.ch || '', tx: r.tx || '',
+      down: f1(down), up: f1(up), rtt: f1(p.rtt), jitter: f1(p.jitter) });
+    $('rssi').value = ''; $('rssiSrc').textContent = r.src ? 'último: ' + r.src : '';
+    S.viewNet = net; save(); fillNets(); draw(); table();
+    st('✔ ' + (r.rssi != null ? r.rssi + ' dBm' : 'sin dBm (' + r.why + ')') + (down != null ? ` · ↓${down.toFixed(0)} ↑${up.toFixed(0)} Mbps · ${p.rtt.toFixed(0)} ms` : ''));
+  } catch (e) { st('No se guardó: ' + (e instanceof TypeError ? 'sin conexión con el servidor de prueba' : e.message)); }
+  busy = false; $('bMeas').disabled = $('bSig').disabled = false;
 }
-$('bMeas').onclick = measure;
+$('bMeas').onclick = () => measure('full');
+$('bSig').onclick = () => measure('signal');
 $('bNewNet').onclick = () => { const n = prompt('Nombre de la red/AP (ej. «Sala 5GHz»)'); if (n) { S.net = addNet(n).id; fillNets(); save(); } };
 $('net').onchange = () => { S.net = $('net').value; save(); };
 
@@ -245,14 +290,16 @@ const cv = $('cv'), g = cv.getContext('2d');
 const mets = { rssi: { u: 'dBm', lo: -90, hi: -40 }, down: { u: 'Mbps' }, up: { u: 'Mbps' }, rtt: { u: 'ms', lo: 100, hi: 5 } };
 function range(m, list) {
   const d = mets[m]; if (d.lo != null) return [d.lo, d.hi];
-  const mx = Math.max(10, ...list.map(s => s[m] ?? 0)); return [0, mx];
+  const mx = Math.max(10, ...list.map(s => s[m] ?? 0)); return [0, Math.ceil(mx / 10) * 10];
 }
 function ramp(t) {
   t = Math.min(1, Math.max(0, t)); const k = t * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(k)), f = k - i;
   const a = RAMP[i].match(/\w\w/g).map(h => parseInt(h, 16)), b = RAMP[i + 1].match(/\w\w/g).map(h => parseInt(h, 16));
   return a.map((v, j) => Math.round(v + (b[j] - v) * f));
 }
-function draw() {
+let raf = 0, heat = null, heatKey = '';
+function draw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); }
+function paint() {
   const W = cv.clientWidth, Hh = Math.round(W * S.cfg.h / S.cfg.w), dpr = window.devicePixelRatio || 1;
   cv.width = W * dpr; cv.height = Hh * dpr; cv.style.height = Hh + 'px'; g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const sx = W / S.cfg.w, sy = Hh / S.cfg.h;
@@ -268,7 +315,9 @@ function draw() {
   const norm = v => (v - lo) / (hi - lo);
   $('lmin').textContent = lo + ' ' + mets[m].u; $('lmax').textContent = hi + ' ' + mets[m].u;
   const pts = vn === 'all' ? [] : all.filter(s => s.net === vn);
-  if (pts.length) {                                  // interpolación IDW
+  const key = [m, vn, lo, hi, S.cfg.w, S.cfg.h, pts.length, pts.at(-1)?.t].join();
+  if (pts.length && key !== heatKey) {               // interpolación IDW
+    heatKey = key;
     const cw = 56, chh = Math.max(8, Math.round(cw * S.cfg.h / S.cfg.w));
     const off = document.createElement('canvas'); off.width = cw; off.height = chh;
     const oc = off.getContext('2d'), im = oc.createImageData(cw, chh);
@@ -280,8 +329,9 @@ function draw() {
       const c = ramp(norm(vs / ws)), a = Math.max(0, Math.min(1, 1 - (dmin - 1.5) / 3)) * 0.8;
       const k = 4 * (j * cw + i); im.data[k] = c[0]; im.data[k + 1] = c[1]; im.data[k + 2] = c[2]; im.data[k + 3] = a * 255;
     }
-    oc.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(off, 0, 0, W, Hh);
+    oc.putImageData(im, 0, 0); heat = off;
   }
+  if (pts.length) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(heat, 0, 0, W, Hh); }
   for (const s of all) {                              // puntos medidos
     const net = netById(s.net), sel = vn === 'all' || s.net === vn;
     g.beginPath(); g.arc(s.x * sx, s.y * sy, sel ? 6 : 3.5, 0, 7);
@@ -315,16 +365,23 @@ $('bNoPlan').onclick = () => { S.plan = null; planImg = null; save(); draw(); };
 
 // ---------- datos ----------
 function table() {
-  const rows = S.samples.slice(-12).reverse().map(s => `<tr><td>${netById(s.net)?.name ?? '?'}</td><td>${s.rssi ?? '—'}</td><td>${s.down}</td><td>${s.up}</td><td>${s.rtt}</td></tr>`).join('');
+  const rows = S.samples.slice(-12).reverse().map(s => `<tr><td>${esc(netById(s.net)?.name ?? '?')}</td>${['rssi', 'down', 'up', 'rtt'].map(k => `<td>${esc(s[k] ?? '—')}</td>`).join('')}</tr>`).join('');
   $('tbl').innerHTML = '<tr><th>Red</th><th>dBm</th><th>↓</th><th>↑</th><th>ms</th></tr>' + rows;
 }
-function dl(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function dl(name, text, type) {
+  const f = new File([text], name, { type });
+  if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer:coarse)').matches)   // hoja de compartir: AirDrop, Archivos…
+    try { return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+}
 $('bCsv').onclick = () => {
   const h = ['fecha', 'red', 'x_m', 'y_m', 'dbm', 'down_mbps', 'up_mbps', 'rtt_ms', 'jitter_ms', 'ssid', 'bssid', 'canal', 'tx_rate'];
-  dl('wifimap.csv', [h.join(',')].concat(S.samples.map(s => [new Date(s.t).toISOString(), JSON.stringify(netById(s.net)?.name ?? ''), s.x, s.y, s.rssi ?? '', s.down, s.up, s.rtt, s.jitter, JSON.stringify(s.ssid), s.bssid, s.ch, s.tx].join(','))).join('\n'), 'text/csv');
+  dl('wifimap.csv', [h.join(',')].concat(S.samples.map(s => [new Date(s.t).toISOString(), JSON.stringify(netById(s.net)?.name ?? ''), s.x, s.y, s.rssi ?? '', s.down ?? '', s.up ?? '', s.rtt ?? '', s.jitter ?? '', JSON.stringify(s.ssid), s.bssid, s.ch, s.tx].join(','))).join('\n'), 'text/csv');
 };
 $('bJson').onclick = () => dl('wifimap.json', JSON.stringify(S), 'application/json');
-$('imp').onchange = async e => { try { Object.assign(S, JSON.parse(await e.target.files[0].text())); save(); location.reload(); } catch (x) { st('Archivo inválido'); } };
+$('imp').onchange = async e => { try { const d = JSON.parse(await e.target.files[0].text()); if (!Array.isArray(d.samples) || !Array.isArray(d.nets)) throw 0;
+  if (S.samples.length && !confirm('Esto reemplaza las mediciones de este equipo. ¿Seguir?')) return;
+  Object.assign(S, d); save(); location.reload(); } catch (x) { st('Archivo inválido'); } };
 $('bUndo').onclick = () => { S.samples.pop(); save(); fillNets(); draw(); table(); };
 $('bClear').onclick = () => { if (confirm('¿Borrar todas las mediciones?')) { S.samples = []; save(); fillNets(); draw(); table(); } };
 

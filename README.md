@@ -1,37 +1,38 @@
-# Mapa de calidad WiFi (dBm, velocidad, latencia)
+# guaifai-miter · mapa de calidad WiFi
 
-Recorres la casa con el teléfono y la app dibuja un mapa de calor por red/AP.
+Recorres la casa con el iPhone y la app dibuja un mapa de calor por red y por AP: señal (dBm), velocidad y latencia. No necesita computador ni servidor propio.
 
-## Qué mide y de dónde sale cada dato
+**App:** https://jcosoriog-ui.github.io/guaifai-miter/
 
-| Dato | Cómo se obtiene |
-|---|---|
-| Descarga, subida, latencia, jitter | La app, contra `server.py` en tu red local (mide el WiFi, no tu internet) |
-| Posición | Podómetro + brújula del teléfono (estima a la deriva) y toques en el mapa para corregir |
-| **dBm / BSSID / canal** | **No lo da el navegador.** Hay que enviarlo desde fuera (ver abajo) o escribirlo a mano |
+## Preparar el Atajo (una vez)
 
-### Por qué el dBm no sale solo
-Ningún navegador expone el RSSI (la API de Network Information solo da categorías gruesas). En iOS, Apple indica que no hay una API general para leer la intensidad de señal WiFi en tiempo real ([foro de desarrolladores de Apple](https://developer.apple.com/forums/thread/835163)). La excepción es la acción **«Obtener detalles de red»** de Atajos (iOS 17+), que devuelve nombre de red, BSSID, RSSI, ruido, canal y velocidad de transmisión ([Matthew Cassinelli](https://matthewcassinelli.com/shortcuts/get-network-details)). No pude probar esa acción desde este entorno.
+Safari no puede leer el dBm. El Atajo lo lee con «Obtener detalles de red» (iOS 17 o posterior) y lo copia. Los nombres pueden variar según la versión de iOS.
 
-## Uso
+1. En Atajos, crea uno nuevo llamado «WiFi dBm».
+2. Añade «Obtener detalles de red» tres veces, siempre con Wi‑Fi: una con **RSSI**, otra con **BSSID** y otra con **Nombre de la red**.
+3. Añade «Texto» con esta línea, cambiando cada `[…]` por su variable. `[Fecha actual]` debe incluir los segundos:
+   `wifimap;rssi=[RSSI];bssid=[BSSID];ssid=[Nombre de la red];t=[Fecha actual]`
+4. Añade «Copiar al portapapeles».
+5. Ajustes → Accesibilidad → Tocar → Tocar atrás → Tocar tres veces → «WiFi dBm».
 
-1. En un computador **con cable** al router: `python3 server.py` (necesita `openssl`).
-2. En el teléfono (conectado al WiFi a medir) abre la dirección `https://IP:8443/` que imprime. Acepta el aviso del certificado: es autofirmado, y HTTPS es obligatorio para los sensores.
-3. «Activar sensores», calibra «arriba» del plano, toca el mapa donde estás y pulsa «Medir aquí» (o activa «auto cada N pasos»).
-4. Para cada AP: conéctate a esa red/AP y recorre la casa. Cambia de red en el selector (o se crea sola si llega BSSID).
-5. Exporta CSV/JSON desde «Datos».
+La hora permite a la app rechazar una lectura ya usada.
 
-## Cómo enviar el dBm
+## Medir
 
-La app lee `/api/latest` y usa el valor si tiene menos de 30 s. Se alimenta con `http://IP:8080/api/rssi?rssi=-61&ssid=X&bssid=Y&ch=36&tx=866`.
+1. Conéctate a la red que quieres medir y abre la app en Safari.
+2. Botón 1: activa los sensores. Botón 2: mira hacia «arriba» del plano y calibra. Hay que repetirlo cada vez que se recarga la página.
+3. Toca el mapa donde estás y camina.
+4. En cada punto: quieto, tres toques atrás, «Medir aquí» y acepta «Pegar».
+5. Repite con cada red.
 
-- **Android (automático):** instala Termux + Termux:API y deja corriendo
-  `while true; do j=$(termux-wifi-connectioninfo); curl -s "http://IP:8080/api/rssi?rssi=$(echo "$j"|jq .rssi)&ssid=$(echo "$j"|jq -r .ssid)&bssid=$(echo "$j"|jq -r .bssid)"; sleep 1; done`
-  (conviene probar que `termux-wifi-connectioninfo` devuelva esos campos en tu teléfono; no lo verifiqué).
-- **iPhone (semiautomático):** crea un Atajo «Obtener detalles de red» (Wi-Fi) → «Obtener contenido de URL» a la dirección de arriba con RSSI/BSSID/Nombre. Ejecútalo y vuelve a Safari en menos de 30 s antes de «Medir aquí». Un Atajo no corre en segundo plano mientras usas Safari.
-- **Sin nada de lo anterior:** escribe el dBm a mano en el campo antes de medir.
+- **Medir aquí** gasta hasta unos 25 MB. **Solo señal** guarda el dBm sin prueba de velocidad.
+- El modo automático mide velocidad, pero no dBm: Safari exige un toque para pegar.
+- También puedes escribir el dBm a mano.
+- Las mediciones y el plano se guardan solo en ese navegador. Exporta el JSON para conservarlos o verlos en el iPad (Datos → importar).
 
 ## Limitaciones
-- La posición por pasos deriva (brújula interior imprecisa, pasos mal contados): toca el mapa para reanclar y ajusta «Paso m».
-- Las velocidades dependen también del servidor (cable/Gigabit) y del teléfono.
-- Se mide la red a la que está conectado el teléfono; para comparar APs hay que reconectar a cada uno (roaming automático puede cambiar de AP sin avisar; el BSSID lo delata si lo recibes).
+
+- La velocidad se mide contra `speed.cloudflare.com`, así que incluye tu conexión a internet. Dos AP más rápidos que tu plan se verán iguales; compáralos por dBm.
+- Cloudflare recibe las peticiones de la prueba de velocidad, y con ellas tu IP. No recibe el plano, las posiciones ni el dBm.
+- La posición se estima con pasos y giroscopio, y se desvía con el tiempo. Toca el mapa para corregirla. Las caminatas de menos de 3 pasos no se cuentan.
+- Solo se mide el AP al que está conectado el teléfono, que puede tardar en cambiar a otro más cercano.
