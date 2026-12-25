@@ -25,7 +25,7 @@ La hora permite a la app rechazar una lectura ya usada.
 4. En cada punto: quieto, tres toques atrás, «Medir aquí» y acepta «Pegar».
 5. Repite con cada red.
 
-- **Medir aquí** gasta hasta unos 25 MB. **Solo señal** guarda el dBm sin prueba de velocidad.
+- **Medir aquí** gasta hasta unos 25 MB. **Solo señal** guarda el dBm sin prueba de velocidad. **Solo velocidad** no necesita el Atajo. Cada medición con señal necesita tres toques nuevos.
 - El modo automático mide velocidad, pero no dBm: Safari exige un toque para pegar.
 - También puedes escribir el dBm a mano.
 - Las mediciones y el plano se guardan solo en ese navegador. Exporta el JSON para conservarlos o verlos en el iPad (Datos → importar).

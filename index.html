@@ -14,7 +14,7 @@ h1{font-size:18px;margin:14px 0 8px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;margin:10px 0}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
 label{font-size:13px;color:var(--mut)}
-select,input,button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
+select,input,button{font:inherit;font-size:16px;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
 input[type=number]{width:84px}
 button{cursor:pointer}
 button.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
@@ -54,7 +54,8 @@ small{color:var(--mut)}
   <div class="row">
     <button id="bMeas" class="p">3 · Medir aquí</button>
     <button id="bSig">Solo señal</button>
-    <label><input type="checkbox" id="auto"> auto cada</label>
+    <button id="bSpd">Solo velocidad</button>
+    <label><input type="checkbox" id="auto"> velocidad auto cada</label>
     <input id="autoN" type="number" value="5" min="1" style="width:60px"> <label>pasos</label>
   </div>
   <div id="st" role="status"></div>
@@ -190,7 +191,7 @@ function step(h) {
   S.cur.x = Math.min(S.cfg.w, Math.max(0, S.cur.x + Math.sin(th) * L));
   S.cur.y = Math.min(S.cfg.h, Math.max(0, S.cur.y - Math.cos(th) * L));
   draw();
-  if ($('auto').checked && !busy && ++stepsSince >= +$('autoN').value) { stepsSince = 0; measure('auto'); }
+  if ($('auto').checked && !busy && ++stepsSince >= +$('autoN').value) { stepsSince = 0; measure('speed'); }
 }
 $('bUp').onclick = () => {
   if (heading == null) return st('Activa los sensores primero (botón 1).');
@@ -241,10 +242,10 @@ async function readSignal() {
     if (p.rssi == null) throw new Error('el dBm debe ser un número negativo, por ejemplo -61');
     return { ...p, src: 'escrito' };
   }
-  let txt = ''; try { txt = await navigator.clipboard.readText(); } catch (e) { return { why: 'no se pudo pegar' }; }
+  let txt = ''; try { txt = await navigator.clipboard.readText(); } catch (e) { return { why: 'No se pudo pegar la señal: vuelve a pulsar y acepta «Pegar»' }; }
   const p = parseSignal(txt);
-  if (!p) return { why: 'no hay lectura del Atajo en el portapapeles' };
-  if (txt === lastClip) return { why: 'esa lectura del Atajo ya se usó; ejecútalo de nuevo' };
+  if (!p) return { why: 'No encontré la lectura de señal: da tres toques atrás, espera un segundo y vuelve a pulsar' };
+  if (txt === lastClip) return { why: 'Falta una lectura nueva de señal: da tres toques atrás, espera un segundo y vuelve a pulsar' };
   lastClip = txt; return { ...p, src: 'Atajo' };
 }
 function pickNet(r) {
@@ -257,12 +258,12 @@ function pickNet(r) {
   S.net = n.id; fillNets();
 }
 async function measure(mode) {
-  if (busy) return; busy = true; $('bMeas').disabled = $('bSig').disabled = true;
+  if (busy) return; busy = true; for (const b of ['bMeas', 'bSig', 'bSpd']) $(b).disabled = true;
   const pos = { x: S.cur.x, y: S.cur.y };
   try {
     st('Leyendo señal…');
-    const r = mode === 'auto' ? { why: 'el modo automático no puede leer el Atajo' } : await readSignal();
-    if (mode === 'signal' && r.rssi == null) throw new Error(r.why);
+    const r = mode === 'speed' ? {} : await readSignal();
+    if (mode !== 'speed' && r.rssi == null) { st('⚠ ' + r.why + '. No se guardó nada.'); return; }
     pickNet(r); const net = S.net;
     let p = {}, down = null, up = null;
     if (mode !== 'signal') {
@@ -276,12 +277,13 @@ async function measure(mode) {
       down: f1(down), up: f1(up), rtt: f1(p.rtt), jitter: f1(p.jitter) });
     $('rssi').value = ''; $('rssiSrc').textContent = r.src ? 'último: ' + r.src : '';
     S.viewNet = net; save(); fillNets(); draw(); table();
-    st('✔ ' + (r.rssi != null ? r.rssi + ' dBm' : 'sin dBm (' + r.why + ')') + (down != null ? ` · ↓${down.toFixed(0)} ↑${up.toFixed(0)} Mbps · ${p.rtt.toFixed(0)} ms` : ''));
-  } catch (e) { st('No se guardó: ' + (e instanceof TypeError ? 'sin conexión con el servidor de prueba' : e.message)); }
-  busy = false; $('bMeas').disabled = $('bSig').disabled = false;
+    st('✔ ' + (r.rssi != null ? r.rssi + ' dBm' : 'solo velocidad') + (down != null ? ` · ↓${down.toFixed(0)} ↑${up.toFixed(0)} Mbps · ${p.rtt.toFixed(0)} ms` : ''));
+  } catch (e) { st('⚠ No se guardó: ' + (e instanceof TypeError ? 'sin conexión con el servidor de prueba' : e.message)); }
+  finally { busy = false; for (const b of ['bMeas', 'bSig', 'bSpd']) $(b).disabled = false; }
 }
 $('bMeas').onclick = () => measure('full');
 $('bSig').onclick = () => measure('signal');
+$('bSpd').onclick = () => measure('speed');
 $('bNewNet').onclick = () => { const n = prompt('Nombre de la red/AP (ej. «Sala 5GHz»)'); if (n) { S.net = addNet(n).id; fillNets(); save(); } };
 $('net').onchange = () => { S.net = $('net').value; save(); };
 
