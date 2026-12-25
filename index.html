@@ -2,14 +2,17 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>Mapa WiFi</title>
 <style>
 :root{--bg:#f6f7f9;--fg:#1b1f24;--mut:#667;--card:#fff;--bd:#d9dde3;--ac:#2a7de1}
 @media(prefers-color-scheme:dark){:root{--bg:#14171b;--fg:#e8eaed;--mut:#9aa3ad;--card:#1e2328;--bd:#333a42;--ac:#5aa2f5}}
 *{box-sizing:border-box}
 input,select{max-width:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,sans-serif;padding:0 16px 40px}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,sans-serif;padding:0 16px 40px;overflow-x:clip;touch-action:manipulation}
+.seg button[aria-pressed=true]{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.fl{margin:10px 0}.fl>small{display:block;margin-bottom:3px}
+#mode{background:#fff3bf;color:#5c4400;border-radius:8px;padding:8px 10px;margin:6px 0}#mode:empty{display:none}
 h1{font-size:18px;margin:14px 0 8px}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;margin:10px 0}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
@@ -19,7 +22,7 @@ input[type=number]{width:84px}
 button{cursor:pointer}
 button.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
 button:disabled{opacity:.5}
-canvas{width:100%;display:block;border:1px solid var(--bd);border-radius:8px;touch-action:manipulation;background:var(--card)}
+canvas{width:100%;display:block;border:1px solid var(--bd);border-radius:8px;touch-action:manipulation;background:#fff}
 .legend{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
 .bar{height:10px;flex:1;border-radius:5px;background:linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)}
 #st{font-size:13px;color:var(--mut);min-height:20px}
@@ -36,6 +39,7 @@ small{color:var(--mut)}
 <h1>Mapa de calidad WiFi</h1>
 
 <div class="card">
+  <div class="row seg" id="floors"><label>Estoy en</label></div>
   <div class="row">
     <button id="bSens" class="p">1 · Activar sensores</button>
     <span id="sens"><small>sin activar</small></span>
@@ -74,24 +78,29 @@ small{color:var(--mut)}
     <label>Red</label>
     <select id="viewNet"></select>
   </div>
-  <canvas id="cv"></canvas>
+  <label><input type="checkbox" id="both"> Ver ambos pisos</label>
+  <div id="mode" role="status"></div>
+  <div id="maps"></div>
   <div class="legend"><span id="lmin"></span><div class="bar"></div><span id="lmax"></span></div>
   <small>Toca el mapa para fijar dónde estás (corrige la deriva). Al caminar 3 pasos seguidos o más, el punto se mueve solo.</small>
   <div id="nets" class="row"></div>
 </div>
 
 <details class="card" open>
-  <summary>Plano y calibración</summary>
+  <summary>Plano del <span class="fn"></span></summary>
+  <div class="row"><label>Imagen del plano</label><input type="file" id="plan" accept="image/*"></div>
   <div class="row">
-    <label>Ancho m</label><input id="cw" type="number" step="0.5" value="12">
-    <label>Alto m</label><input id="ch" type="number" step="0.5" value="9">
-    <label>Paso m</label><input id="cstep" type="number" step="0.05" value="0.7">
+    <button id="bScale">Fijar escala con 2 puntos</button>
+    <button id="bStair">Marcar escalera</button>
+    <button id="bAp">Marcar AP</button>
   </div>
   <div class="row">
-    <input type="file" id="plan" accept="image/*">
-    <button id="bNoPlan">Quitar plano</button>
+    <label>Ancho m</label><input id="cw" type="number" step="any" inputmode="decimal">
+    <label>Alto m</label><input id="ch" type="number" step="any" inputmode="decimal">
+    <label>Paso m</label><input id="cstep" type="number" step="any" inputmode="decimal">
   </div>
-  <small>Foto/captura del plano opcional (se estira al ancho×alto). Para calibrar: párate mirando hacia lo que en el plano es «arriba», con el teléfono apuntando al frente, y pulsa el botón 2.</small>
+  <div class="row"><button id="bNoPlan">Quitar plano</button> <button id="bMove"></button></div>
+  <small>Con plano, el alto se calcula solo. «Marcar AP» usa la red elegida arriba. Al cambiar de piso, el punto salta a la escalera y hay que pulsar otra vez el botón 2.</small>
 </details>
 
 <details class="card">
@@ -102,6 +111,7 @@ small{color:var(--mut)}
     <input type="file" id="imp" accept=".json">
     <button id="bUndo">Borrar última</button>
     <button id="bClear">Borrar todo</button>
+    <button id="bClearF"></button>
   </div>
   <div style="overflow:auto"><table id="tbl"></table></div>
 </details>
@@ -112,18 +122,30 @@ const $ = id => document.getElementById(id);
 const KEY = 'wifimap-v1';
 const COLORS = ['#2a7de1', '#e8590c', '#2f9e44', '#ae3ec9', '#c92a2a', '#0b7285'];
 const RAMP = ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'];
-const S = { samples: [], nets: [], cur: { x: 1, y: 1 }, cfg: { w: 12, h: 9, step: 0.7, rot: 0 },
-            plan: null, net: null, metric: 'rssi', viewNet: 'all' };
-let heading = null, planImg = null, stepsSince = 0, busy = false;
+const S = { samples: [], nets: [], cur: { x: 1, y: 1 }, cfg: { step: 0.7, rot: 0 },
+            floors: null, floor: 1, both: false, aps: [], net: null, metric: 'rssi', viewNet: 'all' };
+const imgs = {}, heats = {};
+const F = (id = S.floor) => S.floors.find(f => f.id === id);
+let heading = null, stepsSince = 0, busy = false;
 
 function load() {
   try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
   if (!S.nets.length) addNet('Red 1');
   if (!S.net) S.net = S.nets[0].id;
-  if (S.plan) { planImg = new Image(); planImg.onload = draw; planImg.src = S.plan; }
+  if (!S.floors) {                                  // datos de la versión de un solo piso
+    S.floors = [{ id: 1, name: 'Piso 1', w: S.cfg.w || 12, h: S.cfg.h || 9, plan: S.plan || null, stair: null },
+                { id: 2, name: 'Piso 2', w: 12, h: 9, plan: null, stair: null }];
+    delete S.plan;
+  }
+  for (const s of S.samples) s.f ??= 1;
+  S.floors.forEach(loadImg);
+}
+function loadImg(f) {
+  delete imgs[f.id]; if (!f.plan) return;
+  const im = new Image(); im.onload = () => { imgs[f.id] = im; draw(); }; im.src = f.plan;
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { st('No pude guardar en el navegador (¿memoria llena?). Exporta tus datos.'); }
+  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { st('No pude guardar en el navegador (¿memoria llena?). Exporta tus datos.'); }
 }
 function st(t) { $('st').textContent = t; }
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -185,11 +207,14 @@ function onMotion(e) {
   }
   prevB = prevA; prevA = sm;
 }
+let edge = false;                                // el punto chocó con el borde: posición no confiable
 function step(h) {
+  if (edge) return;
   if (h == null || !calibrated) return;
   const th = (h - S.cfg.rot) * Math.PI / 180, L = S.cfg.step;
-  S.cur.x = Math.min(S.cfg.w, Math.max(0, S.cur.x + Math.sin(th) * L));
-  S.cur.y = Math.min(S.cfg.h, Math.max(0, S.cur.y - Math.cos(th) * L));
+  const x = S.cur.x + Math.sin(th) * L, y = S.cur.y - Math.cos(th) * L;
+  S.cur.x = Math.min(F().w, Math.max(0, x)); S.cur.y = Math.min(F().h, Math.max(0, y));
+  if (x !== S.cur.x || y !== S.cur.y) { if (!busy) st('⚠ El punto llegó al borde del mapa. Toca dónde estás antes de medir.'); edge = true; return draw(); }
   draw();
   if ($('auto').checked && !busy && ++stepsSince >= +$('autoN').value) { stepsSince = 0; measure('speed'); }
 }
@@ -259,8 +284,9 @@ function pickNet(r) {
 }
 async function measure(mode) {
   if (busy) return; busy = true; for (const b of ['bMeas', 'bSig', 'bSpd']) $(b).disabled = true;
-  const pos = { x: S.cur.x, y: S.cur.y };
+  const pos = { x: S.cur.x, y: S.cur.y }, fl = S.floor;
   try {
+    if (edge) { st('⚠ El punto está en el borde del mapa. Toca dónde estás y vuelve a medir. No se guardó nada.'); return; }
     st('Leyendo señal…');
     const r = mode === 'speed' ? {} : await readSignal();
     if (mode !== 'speed' && r.rssi == null) { st('⚠ ' + r.why + '. No se guardó nada.'); return; }
@@ -272,12 +298,12 @@ async function measure(mode) {
       st('Midiendo subida… quédate quieto'); up = await speed(up1, 5e5, 7e6);
     }
     const f1 = v => v == null ? null : +v.toFixed(1);
-    S.samples.push({ t: Date.now(), x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), net, rssi: r.rssi ?? null,
+    S.samples.push({ t: Date.now(), x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), f: fl, net, rssi: r.rssi ?? null,
       ssid: r.ssid || '', bssid: r.bssid || '', ch: r.ch || '', tx: r.tx || '',
       down: f1(down), up: f1(up), rtt: f1(p.rtt), jitter: f1(p.jitter) });
     $('rssi').value = ''; $('rssiSrc').textContent = r.src ? 'último: ' + r.src : '';
-    S.viewNet = net; save(); fillNets(); draw(); table();
-    st('✔ ' + (r.rssi != null ? r.rssi + ' dBm' : 'solo velocidad') + (down != null ? ` · ↓${down.toFixed(0)} ↑${up.toFixed(0)} Mbps · ${p.rtt.toFixed(0)} ms` : ''));
+    S.viewNet = net; const kept = save(); fillNets(); draw(); table();
+    if (kept) st('✔ ' + (r.rssi != null ? r.rssi + ' dBm' : 'solo velocidad') + (down != null ? ` · ↓${down.toFixed(0)} ↑${up.toFixed(0)} Mbps · ${p.rtt.toFixed(0)} ms` : ''));
   } catch (e) { st('⚠ No se guardó: ' + (e instanceof TypeError ? 'sin conexión con el servidor de prueba' : e.message)); }
   finally { busy = false; for (const b of ['bMeas', 'bSig', 'bSpd']) $(b).disabled = false; }
 }
@@ -288,7 +314,6 @@ $('bNewNet').onclick = () => { const n = prompt('Nombre de la red/AP (ej. «Sala
 $('net').onchange = () => { S.net = $('net').value; save(); };
 
 // ---------- mapa ----------
-const cv = $('cv'), g = cv.getContext('2d');
 const mets = { rssi: { u: 'dBm', lo: -90, hi: -40 }, down: { u: 'Mbps' }, up: { u: 'Mbps' }, rtt: { u: 'ms', lo: 100, hi: 5 } };
 function range(m, list) {
   const d = mets[m]; if (d.lo != null) return [d.lo, d.hi];
@@ -299,75 +324,143 @@ function ramp(t) {
   const a = RAMP[i].match(/\w\w/g).map(h => parseInt(h, 16)), b = RAMP[i + 1].match(/\w\w/g).map(h => parseInt(h, 16));
   return a.map((v, j) => Math.round(v + (b[j] - v) * f));
 }
-let raf = 0, heat = null, heatKey = '';
+let raf = 0;
 function draw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); }
 function paint() {
-  const W = cv.clientWidth, Hh = Math.round(W * S.cfg.h / S.cfg.w), dpr = window.devicePixelRatio || 1;
-  cv.width = W * dpr; cv.height = Hh * dpr; cv.style.height = Hh + 'px'; g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const sx = W / S.cfg.w, sy = Hh / S.cfg.h;
-  g.clearRect(0, 0, W, Hh);
-  if (planImg && planImg.complete) { g.globalAlpha = .55; g.drawImage(planImg, 0, 0, W, Hh); g.globalAlpha = 1; }
-  g.strokeStyle = 'rgba(128,128,128,.25)'; g.lineWidth = 1;
-  for (let x = 0; x <= S.cfg.w; x++) { g.beginPath(); g.moveTo(x * sx, 0); g.lineTo(x * sx, Hh); g.stroke(); }
-  for (let y = 0; y <= S.cfg.h; y++) { g.beginPath(); g.moveTo(0, y * sy); g.lineTo(W, y * sy); g.stroke(); }
-
-  const m = S.metric, vn = $('viewNet').value || S.viewNet;
-  const all = S.samples.filter(s => s[m] != null);
-  const [lo, hi] = range(m, all);
-  const norm = v => (v - lo) / (hi - lo);
+  const m = S.metric, all = S.samples.filter(s => s[m] != null), [lo, hi] = range(m, all);
   $('lmin').textContent = lo + ' ' + mets[m].u; $('lmax').textContent = hi + ' ' + mets[m].u;
+  for (const cv of $('maps').querySelectorAll('canvas')) paintFloor(cv, F(+cv.dataset.f), all.filter(s => s.f === +cv.dataset.f), lo, hi);
+}
+function paintFloor(cv, f, all, lo, hi) {
+  const g = cv.getContext('2d'), W = cv.clientWidth, Hh = Math.round(W * f.h / f.w), dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = Hh * dpr; cv.style.height = Hh + 'px'; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sx = W / f.w, sy = Hh / f.h, m = S.metric, vn = $('viewNet').value || S.viewNet, norm = v => (v - lo) / (hi - lo);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, Hh);
   const pts = vn === 'all' ? [] : all.filter(s => s.net === vn);
-  const key = [m, vn, lo, hi, S.cfg.w, S.cfg.h, pts.length, pts.at(-1)?.t].join();
-  if (pts.length && key !== heatKey) {               // interpolación IDW
-    heatKey = key;
-    const cw = 56, chh = Math.max(8, Math.round(cw * S.cfg.h / S.cfg.w));
+  const key = [m, vn, lo, hi, f.w, f.h].join() + pts.map(p => [p.x, p.y, p[m]]).join(';');
+  if (pts.length && heats[f.id]?.key !== key) {      // interpolación IDW, solo con puntos de este piso
+    const cw = 56, chh = Math.max(8, Math.round(cw * f.h / f.w));
     const off = document.createElement('canvas'); off.width = cw; off.height = chh;
     const oc = off.getContext('2d'), im = oc.createImageData(cw, chh);
     for (let j = 0; j < chh; j++) for (let i = 0; i < cw; i++) {
-      const x = (i + .5) / cw * S.cfg.w, y = (j + .5) / chh * S.cfg.h;
+      const x = (i + .5) / cw * f.w, y = (j + .5) / chh * f.h;
       let ws = 0, vs = 0, dmin = 1e9;
-      for (const p of pts) { const d2 = (p.x - x) ** 2 + (p.y - y) ** 2, d = Math.sqrt(d2); dmin = Math.min(dmin, d);
+      for (const p of pts) { const d2 = (p.x - x) ** 2 + (p.y - y) ** 2; dmin = Math.min(dmin, Math.sqrt(d2));
         const w = 1 / (d2 + 0.05); ws += w; vs += w * p[m]; }
-      const c = ramp(norm(vs / ws)), a = Math.max(0, Math.min(1, 1 - (dmin - 1.5) / 3)) * 0.8;
-      const k = 4 * (j * cw + i); im.data[k] = c[0]; im.data[k + 1] = c[1]; im.data[k + 2] = c[2]; im.data[k + 3] = a * 255;
+      const c = ramp(norm(vs / ws)), a = Math.max(0, Math.min(1, 1 - (dmin - 1.5) / 3)) * 0.75;
+      im.data.set([...c, a * 255], 4 * (j * cw + i));
     }
-    oc.putImageData(im, 0, 0); heat = off;
+    oc.putImageData(im, 0, 0); heats[f.id] = { key, img: off };
   }
-  if (pts.length) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(heat, 0, 0, W, Hh); }
+  if (pts.length) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(heats[f.id].img, 0, 0, W, Hh); }
+  if (imgs[f.id]) { g.globalCompositeOperation = 'multiply'; g.drawImage(imgs[f.id], 0, 0, W, Hh); g.globalCompositeOperation = 'source-over'; }  // paredes sobre el color
+  else {
+    g.strokeStyle = 'rgba(128,128,128,.25)'; g.lineWidth = 1;
+    for (let x = 0; x <= f.w; x++) { g.beginPath(); g.moveTo(x * sx, 0); g.lineTo(x * sx, Hh); g.stroke(); }
+    for (let y = 0; y <= f.h; y++) { g.beginPath(); g.moveTo(0, y * sy); g.lineTo(W, y * sy); g.stroke(); }
+  }
   for (const s of all) {                              // puntos medidos
     const net = netById(s.net), sel = vn === 'all' || s.net === vn;
     g.beginPath(); g.arc(s.x * sx, s.y * sy, sel ? 6 : 3.5, 0, 7);
     if (vn === 'all') { g.fillStyle = net ? net.color : '#888'; g.fill(); g.strokeStyle = '#fff'; }
-    else if (sel) { const c = ramp(norm(s[m])); g.fillStyle = `rgb(${c})`; g.fill(); g.strokeStyle = net ? net.color : '#fff'; }
-    else { g.strokeStyle = net ? net.color : '#888'; }
+    else if (sel) { g.fillStyle = `rgb(${ramp(norm(s[m]))})`; g.fill(); g.strokeStyle = net ? net.color : '#fff'; }
+    else g.strokeStyle = net ? net.color : '#888';
     g.lineWidth = sel ? 2 : 1; g.stroke();
   }
-  const cx = S.cur.x * sx, cy = S.cur.y * sy;       // posición actual
-  g.save(); g.translate(cx, cy);
-  if (heading != null) { g.rotate((heading - S.cfg.rot) * Math.PI / 180);
-    g.fillStyle = 'rgba(42,125,225,.25)'; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 26, -Math.PI / 2 - .5, -Math.PI / 2 + .5); g.fill(); }
+  const tag = (x, y, txt, bg) => {
+    g.font = '600 11px system-ui'; const w = g.measureText(txt).width + 10, X = Math.min(W - w, Math.max(0, x * sx - w / 2)), Y = Math.min(Hh - 18, Math.max(0, y * sy - 9));
+    g.fillStyle = bg; g.beginPath(); g.roundRect(X, Y, w, 18, 5); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(txt, X + 5, Y + 9.5);
+  };
+  if (f.stair) tag(f.stair.x, f.stair.y, 'Escalera', '#495057');
+  for (const a of S.aps) if (a.f === f.id && (vn === 'all' || a.net === vn)) tag(a.x, a.y, 'AP', netById(a.net)?.color || '#888');
+  if (f.id !== S.floor) return;
+  if (tap?.p1) { g.fillStyle = '#e8590c'; g.beginPath(); g.arc(tap.p1.x * sx, tap.p1.y * sy, 5, 0, 7); g.fill(); }
+  g.save(); g.translate(S.cur.x * sx, S.cur.y * sy);  // posición actual
+  if (heading != null && calibrated) { g.rotate((heading - S.cfg.rot) * Math.PI / 180);
+    g.fillStyle = 'rgba(42,125,225,.35)'; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 26, -Math.PI / 2 - .5, -Math.PI / 2 + .5); g.fill(); }
   g.fillStyle = '#e03131'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 6, 0, 7); g.fill(); g.stroke(); g.restore();
 }
-cv.addEventListener('click', e => {
-  const r = cv.getBoundingClientRect();
-  S.cur.x = (e.clientX - r.left) / r.width * S.cfg.w; S.cur.y = (e.clientY - r.top) / r.height * S.cfg.h; save(); draw();
-});
+
+// ---------- pisos ----------
+let tap = null;                                     // acción que espera un toque en el mapa
+const TAPS = { p1: 'Escala: toca un extremo de una pared larga.', p2: 'Ahora toca el otro extremo de la misma pared.',
+               stair: 'Toca dónde está la escalera en este piso.', ap: 'Toca dónde está el AP de la red elegida.' };
+function setTap(k, p1) { tap = k && { k, p1 }; $('mode').textContent = k ? TAPS[k] : ''; draw(); if (k && k !== 'p2') $('maps').scrollIntoView({ block: 'center' }); }
+const toggle = k => () => setTap(tap && (tap.k === k || (k === 'p1' && tap.k === 'p2')) ? null : k);
+$('bScale').onclick = toggle('p1'); $('bStair').onclick = toggle('stair'); $('bAp').onclick = toggle('ap');
+
+function ui() {                                     // todo lo que depende del piso
+  const f = F();
+  $('floors').innerHTML = '<label>Estoy en</label>' + S.floors.map(x => `<button data-f="${x.id}" aria-pressed="${x.id === f.id}">${esc(x.name)}</button>`).join('');
+  $('maps').innerHTML = S.floors.filter(x => S.both || x.id === f.id).map(x => `<div class="fl"><small>${esc(x.name)}${x.id === f.id ? ' · estás aquí' : ''}</small><canvas data-f="${x.id}"></canvas></div>`).join('');
+  document.querySelectorAll('.fn').forEach(e => e.textContent = f.name);
+  $('both').checked = S.both; $('cw').value = +f.w.toFixed(2); $('ch').value = +f.h.toFixed(2); $('ch').disabled = !!f.plan; $('cstep').value = S.cfg.step;
+  $('bMove').textContent = `Pasar mediciones al ${S.floors.find(x => x !== f).name}`; $('bClearF').textContent = `Borrar las del ${f.name}`;
+  draw();
+}
+$('floors').onclick = e => {
+  const id = +e.target.dataset?.f; if (!id || id === S.floor) return;
+  if (busy) return st('Espera a que termine la medición.');
+  S.floor = id; const f = F();
+  S.cur = f.stair ? { ...f.stair } : { x: f.w / 2, y: f.h / 2 };
+  edge = false; calibrated = false; run = []; setTap(null);
+  $('cal').innerHTML = `<small>falta calibrar en ${esc(f.name)}</small>`;
+  st(f.stair ? 'Punto en la escalera. Mira hacia «arriba» del plano y pulsa el botón 2.' : 'Toca en el mapa dónde estás y pulsa el botón 2.');
+  save(); ui();
+};
+$('both').onchange = () => { S.both = $('both').checked; save(); ui(); };
+$('maps').onclick = e => {
+  const cv = e.target.closest('canvas'); if (!cv) return;
+  if (+cv.dataset.f !== S.floor) return st('Para marcar en ese piso, elígelo primero en «Estoy en».');
+  const b = cv.getBoundingClientRect(), f = F(), p = { x: (e.clientX - b.left) / b.width * f.w, y: (e.clientY - b.top) / b.height * f.h };
+  if (!tap) { S.cur = p; edge = false; if ($('st').textContent.startsWith('⚠ El punto')) st(''); }
+  else if (tap.k === 'p1') return setTap('p2', p);
+  else if (tap.k === 'p2') {
+    const d = Math.hypot(p.x - tap.p1.x, p.y - tap.p1.y); setTap(null);
+    if (d < f.w * 0.05) return st('⚠ Los dos puntos están muy juntos. Usa una pared más larga.');
+    const real = parseFloat((prompt('¿Cuántos metros hay entre los dos puntos?') || '').replace(',', '.'));
+    if (!(real > 0)) return st('Escala sin cambios.');
+    rescale(f, f.w * real / d); st(`✔ Escala fijada: ${f.name} mide ${f.w.toFixed(2)} × ${f.h.toFixed(2)} m.`);
+  }
+  else if (tap.k === 'stair') { f.stair = p; setTap(null); st('✔ Escalera marcada en ' + f.name + '.'); }
+  else if (tap.k === 'ap') { S.aps = S.aps.filter(a => a.net !== S.net); S.aps.push({ net: S.net, f: f.id, ...p }); S.viewNet = S.net; fillNets(); setTap(null); st('✔ AP marcado: ' + netById(S.net).name); }
+  save(); ui();
+};
+// Cambiar la escala mueve con el plano todo lo que ya está puesto sobre él
+function rescale(f, w) {
+  const k = w / f.w; f.w = w; f.h *= k;
+  for (const o of [...S.samples.filter(s => s.f === f.id), ...S.aps.filter(a => a.f === f.id), f.stair, f.id === S.floor && S.cur]) if (o) { o.x *= k; o.y *= k; }
+}
 $('metric').onchange = () => { S.metric = $('metric').value; save(); draw(); };
 $('viewNet').onchange = () => { S.viewNet = $('viewNet').value; save(); draw(); };
-for (const [id, k] of [['cw', 'w'], ['ch', 'h'], ['cstep', 'step']])
-  $(id).onchange = () => { const v = +$(id).value; if (v > 0) { S.cfg[k] = v; save(); draw(); } };
+$('cw').onchange = () => { const v = +$('cw').value, f = F(); if (v > 0) { if (f.plan) rescale(f, v); else f.w = v; save(); } ui(); };
+$('ch').onchange = () => { const v = +$('ch').value; if (v > 0) { F().h = v; save(); } ui(); };
+$('cstep').onchange = () => { const v = +$('cstep').value; if (v > 0) { S.cfg.step = v; save(); } ui(); };
 $('plan').onchange = e => {
-  const f = e.target.files[0]; if (!f) return; const im = new Image(), u = URL.createObjectURL(f);
-  im.onload = () => { const k = Math.min(1, 1200 / Math.max(im.width, im.height)), c = document.createElement('canvas');
-    c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-    S.plan = c.toDataURL('image/jpeg', .7); planImg = new Image(); planImg.onload = draw; planImg.src = S.plan; save(); URL.revokeObjectURL(u); };
+  const file = e.target.files[0], f = F(); e.target.value = ''; if (!file) return;
+  const im = new Image(), u = URL.createObjectURL(file);
+  im.onerror = () => st('⚠ No pude abrir esa imagen.');
+  im.onload = () => {
+    const k = Math.min(1, 1400 / Math.max(im.width, im.height)), c = document.createElement('canvas'), x = c.getContext('2d');
+    c.width = im.width * k; c.height = im.height * k; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(u);
+    const old = S.samples.filter(s => s.f === f.id).length;
+    if (old && confirm(`Las ${old} mediciones del ${f.name} se tomaron con otro plano y no coincidirán con este. ¿Borrarlas?`)) S.samples = S.samples.filter(s => s.f !== f.id);
+    f.plan = c.toDataURL('image/jpeg', .8); f.h = f.w * c.height / c.width; f.stair = null; S.aps = S.aps.filter(a => a.f !== f.id);
+    S.cur = { x: f.w / 2, y: f.h / 2 }; loadImg(f); const kept = save(); fillNets(); table(); ui();
+    if (kept) st('✔ Plano cargado. Falta la escala: usa «Fijar escala con 2 puntos» o escribe el ancho.');
+  };
   im.src = u;
 };
-$('bNoPlan').onclick = () => { S.plan = null; planImg = null; save(); draw(); };
+$('bNoPlan').onclick = () => { F().plan = null; loadImg(F()); save(); ui(); };
+$('bMove').onclick = () => {
+  const to = S.floors.find(x => x.id !== S.floor), l = S.samples.filter(s => s.f === S.floor);
+  if (l.length && confirm(`¿Pasar ${l.length} mediciones al ${to.name}?`)) { l.forEach(s => s.f = to.id); save(); table(); ui(); }
+};
 
 // ---------- datos ----------
 function table() {
-  const rows = S.samples.slice(-12).reverse().map(s => `<tr><td>${esc(netById(s.net)?.name ?? '?')}</td>${['rssi', 'down', 'up', 'rtt'].map(k => `<td>${esc(s[k] ?? '—')}</td>`).join('')}</tr>`).join('');
+  const rows = S.samples.slice(-12).reverse().map(s => `<tr><td>${esc(netById(s.net)?.name ?? '?')} · P${esc(s.f)}</td>${['rssi', 'down', 'up', 'rtt'].map(k => `<td>${esc(s[k] ?? '—')}</td>`).join('')}</tr>`).join('');
   $('tbl').innerHTML = '<tr><th>Red</th><th>dBm</th><th>↓</th><th>↑</th><th>ms</th></tr>' + rows;
 }
 async function dl(name, text, type) {
@@ -377,20 +470,21 @@ async function dl(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
 }
 $('bCsv').onclick = () => {
-  const h = ['fecha', 'red', 'x_m', 'y_m', 'dbm', 'down_mbps', 'up_mbps', 'rtt_ms', 'jitter_ms', 'ssid', 'bssid', 'canal', 'tx_rate'];
-  dl('wifimap.csv', [h.join(',')].concat(S.samples.map(s => [new Date(s.t).toISOString(), JSON.stringify(netById(s.net)?.name ?? ''), s.x, s.y, s.rssi ?? '', s.down ?? '', s.up ?? '', s.rtt ?? '', s.jitter ?? '', JSON.stringify(s.ssid), s.bssid, s.ch, s.tx].join(','))).join('\n'), 'text/csv');
+  const h = ['fecha', 'red', 'piso', 'x_m', 'y_m', 'dbm', 'down_mbps', 'up_mbps', 'rtt_ms', 'jitter_ms', 'ssid', 'bssid', 'canal', 'tx_rate'];
+  dl('wifimap.csv', [h.join(',')].concat(S.samples.map(s => [new Date(s.t).toISOString(), JSON.stringify(netById(s.net)?.name ?? ''), s.f, s.x, s.y, s.rssi ?? '', s.down ?? '', s.up ?? '', s.rtt ?? '', s.jitter ?? '', JSON.stringify(s.ssid), s.bssid, s.ch, s.tx].join(','))).join('\n'), 'text/csv');
 };
 $('bJson').onclick = () => dl('wifimap.json', JSON.stringify(S), 'application/json');
 $('imp').onchange = async e => { try { const d = JSON.parse(await e.target.files[0].text()); if (!Array.isArray(d.samples) || !Array.isArray(d.nets)) throw 0;
+  if (!d.floors) S.floors = null;                   // archivo de la versión anterior: se convierte al recargar
   if (S.samples.length && !confirm('Esto reemplaza las mediciones de este equipo. ¿Seguir?')) return;
   Object.assign(S, d); save(); location.reload(); } catch (x) { st('Archivo inválido'); } };
 $('bUndo').onclick = () => { S.samples.pop(); save(); fillNets(); draw(); table(); };
 $('bClear').onclick = () => { if (confirm('¿Borrar todas las mediciones?')) { S.samples = []; save(); fillNets(); draw(); table(); } };
+$('bClearF').onclick = () => { if (confirm(`¿Borrar las mediciones del ${F().name}?`)) { S.samples = S.samples.filter(s => s.f !== S.floor); save(); fillNets(); draw(); table(); } };
 
 load();
-for (const [id, k] of [['cw', 'w'], ['ch', 'h'], ['cstep', 'step']]) $(id).value = S.cfg[k];
-$('metric').value = S.metric; fillNets(); table();
-addEventListener('resize', draw); draw();
+$('metric').value = S.metric; fillNets(); table(); ui();
+addEventListener('resize', draw);
 </script>
 </body>
 </html>

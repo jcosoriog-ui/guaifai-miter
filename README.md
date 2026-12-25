@@ -17,6 +17,15 @@ Safari no puede leer el dBm. El Atajo lo lee con «Obtener detalles de red» (iO
 
 La hora permite a la app rechazar una lectura ya usada.
 
+## Preparar los pisos (una vez)
+
+1. Escanea cada piso con una app de planos (por ejemplo OpenPlan3D, requiere LiDAR) y exporta un PNG. También sirve un dibujo.
+2. Elige el piso en «Estoy en» y carga la imagen en «Plano del Piso…».
+3. «Fijar escala con 2 puntos»: toca los extremos de una pared y escribe su largo en metros. O escribe el ancho total de la imagen.
+4. «Marcar escalera» en cada piso y «Marcar AP» para la red elegida.
+
+Al cambiar de piso, el punto salta a la escalera y hay que calibrar otra vez (botón 2). «Ver ambos pisos» los muestra con la misma escala de colores.
+
 ## Medir
 
 1. Conéctate a la red que quieres medir y abre la app en Safari.
